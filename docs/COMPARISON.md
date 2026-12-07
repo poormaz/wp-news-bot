@@ -110,6 +110,30 @@ log; the report artifact could not be downloaded from the development environmen
 | Stories rejected under the old policy would never be looked at again | rejections store `policy_version()`; fresh stories rejected under an older version are evaluated once more (never duplicates, stale, blocked) | `test_policy_change_reconsiders_policy_rejections_once`, `test_permanent_rejections_and_published_stories_are_not_reconsidered` |
 | Dry-run rejections were stored like production ones | dry-run/samples rejections are `dry_run_rejected` and never block `draft`/`publish` | `test_dry_run_rejections_do_not_starve_production`, `test_dry_run_records_rejections_separately` |
 
+### Dry run 38498950275 (head d256d25, 2.1): works as intended; one gap closed in 2.2
+
+All 12 feeds (including the four new corroboration feeds) returned HTTP 200; 155 items, 52
+eligible stories, 3 dropped by triage; the first candidate passed after one revision
+(5 requests, ≈ $0.0036, 69 s). Fixture: `tests/fixtures/dryrun_38498950275.json`.
+
+| Problem (live evidence) | 2.2 change | Regression test (`test_relayed_reports.py`) |
+|---|---|---|
+| "GTA 6's PC release date is set for 'Q1 2027', per a new report" (Eurogamer, VGC, Gematsu, Wccftech, Rock Paper Shotgun) was counted as 3 independent origin groups, so its claims could pass as "corroborated", and the blocking attribution checks applied only to single-source claims | a headline that relays a third-party report makes all non-official outlets **one** origin, downgrades their "confirmed" claims to "reported", and makes the story high-risk (a high-authority outlet is needed); the article must then say «گزارش: …» and name an outlet | `test_outlets_repeating_one_report_are_one_origin_not_corroboration`, `test_relayed_report_needs_a_high_authority_outlet`, `test_a_relayed_rumor_is_one_origin`, `test_relayed_report_stated_as_fact_is_blocked`, `test_attributed_relayed_report_passes_the_framing_checks`, `test_ordinary_corroborated_news_is_unchanged` |
+
+### Production bot v1 on `main`, early December 2026 (scheduled runs, for comparison)
+
+PR #1 was not merged, so `main` still runs bot v1. Its last three scheduled runs (47654797676,
+47706313673, 47742358257) show the defects 2.x removes:
+
+| v1 run | What happened | 2.x behaviour |
+|---|---|---|
+| 47654797676 | published Wccftech's "China's Moore Threads Delivers 20,000 MTT S5000 GPUs For A Single AI Cluster" (AI data-centre hardware, not gaming); copied Wccftech's image; created a new tag "MTT S5000" (965) | triage judges gaming relevance (it dropped a non-gaming PC hardware announcement in dry run 38498950275); no publisher images; new tags only for entities with ≥ 2 posts |
+| 47706313673 | published PC Gamer's GTA 6 Steam-statistics piece after a retry for "too short: 283 words < 300"; copied PC Gamer's image | no word quota; no publisher images; facts verified against the source |
+| 47742358257 | Gran Turismo 7 Spec IV Part 2 dropped: first draft "too short: 271 words < 300", retry "incomplete" → nothing posted | no word quota (only truncated output under 60 words is rejected); a failed story is followed by the next candidate |
+
+Scheduled runs also start far less often than the `17 */2 * * *` cron (about every 6–10 hours in
+December; GitHub delays and drops scheduled runs under load). That affects v1 and v2 alike.
+
 ## 5. Open weaknesses
 
 1. **Live validation partly done** — the samples run confirmed GPT-6 Luna works with this key
@@ -122,7 +146,7 @@ log; the report artifact could not be downloaded from the development environmen
    where all candidates fail still publish nothing; the dry run will show how often. Tune with
    `NEWSBOT_SINGLE_SOURCE_LOW_RISK_MIN_AUTHORITY` (set `high` for the old behaviour),
    `NEWSBOT_MAX_CANDIDATES` or more corroborating sources. The four corroboration feeds added in
-   2.1 are unverified until a `check` run.
+   2.1 answered in dry run 38498950275.
 3. **Lexical verification** — quote and value checks prove that text exists in a source, not
    that a paraphrase is semantically faithful; the model fact check covers semantics but is
    not infallible. Human review of the canary and early posts is recommended.
@@ -146,11 +170,12 @@ log; the report artifact could not be downloaded from the development environmen
 
 | Step | Status |
 |---|---|
-| Unit + mocked integration tests (299, incl. regressions built from both live samples runs and dry run 38272781935) | passing locally (Python 3.11, same dependency versions as CI) |
+| Unit + mocked integration tests (307, incl. regressions built from both live samples runs and dry runs 38272781935 and 38498950275) | passing locally (Python 3.11, same dependency versions as CI) |
 | ruff, compileall, actionlint, config validation | passing locally |
 | `tests` workflow on the pull request | runs automatically on GitHub |
 | `samples` workflow run | run 37851559690 by the owner (before these fixes): succeeded; revealed the defects in §4 |
 | `samples` run 38232433566 (repeat, head 4d0df62) | succeeded: 2 articles passed after revision, 3 stories rejected; revealed the defects in "Live samples run 38232433566" above |
 | `dry-run` run 38272781935 (head 6f5c07a) | succeeded: 3 candidates, all rejected; too restrictive → the 2.1 changes in "Dry run 38272781935" above |
-| `dry-run` on 2.1 / `draft` canary | pending — to be started by the owner from the Actions tab (the development session cannot dispatch workflows: `403 Resource not accessible by integration`) |
+| `dry-run` run 38498950275 (head d256d25, 2.1) | succeeded: all 12 feeds OK, first candidate passed; relayed-report gap → the 2.2 change above |
+| `dry-run` on 2.2 / `draft` canary | pending — to be started by the owner from the Actions tab (the development session cannot dispatch workflows) |
 | Live feeds, poormaz.com, OpenAI from the development container | **blocked** by the container's network policy |

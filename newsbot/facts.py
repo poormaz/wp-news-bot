@@ -30,6 +30,22 @@ MONTHS = ["january", "february", "march", "april", "may", "june", "july", "augus
           "november", "december"]
 _MONTH_RE = re.compile(r"\b(" + "|".join(m[:3] for m in MONTHS) + r")[a-z]*\.?\b", re.I)
 SLOT_CATEGORIES = {"release_date", "release_window", "price", "version", "delay"}
+# Headlines showing that the outlets pass on someone else's report ("..., per a new report"). Five outlets
+# repeating one report are one origin, not five confirmations (live dry run 38498950275, GTA 6 PC date).
+RELAYED_REPORT_RE = re.compile(
+    r"\b(?:per|according to|citing) (?:a|an|the) (?:[\w'’-]+ ){0,2}(?:report|leak|insider|rumou?r|source)s?\b|"
+    r"\breports? (?:says|claims|suggests|indicates)\b|^\s*report:|\breportedly\b|"
+    r"\b(?:sources|insiders?) (?:say|says|claim|claims)\b|\baccording to (?:people|sources|insiders?)\b",
+    re.I)
+
+
+def relayed_report(titles) -> str:
+    """The headline phrase showing the coverage relays a third-party report, or ""."""
+    for title in titles:
+        match = RELAYED_REPORT_RE.search(title or "")
+        if match:
+            return match.group(0).strip()
+    return ""
 
 
 def _norm(text: str) -> str:
@@ -165,11 +181,22 @@ def quote_supports_claim(claim: Claim, quote: str, names: set[str] | None = None
     return len(found) >= (1 if claim.value else min(2, len(wanted)))
 
 
-def verify_fact_sheet(sheet: FactSheet, docs: list[SourceDoc]) -> FactSheet:
+def verify_fact_sheet(sheet: FactSheet, docs: list[SourceDoc], relayed: str = "") -> FactSheet:
+    """`relayed`: the headline phrase showing the coverage passes on one third-party report (see
+    relayed_report). Then all non-official documents count as ONE origin, so nothing is "corroborated" by
+    outlets repeating it, and nothing they state is "confirmed" unless an official source states it."""
     by_id = {d.doc_id: d for d in docs}
     texts = {d.doc_id: f"{d.title}\n{d.text}" for d in docs}
     tokens = {k: _tokens(v) for k, v in texts.items()}
     _apply_origin_hints(sheet, docs)
+    if relayed:
+        relays = [d for d in docs if not d.is_official]
+        if relays:
+            shared = min(d.origin_group for d in relays)
+            for doc in relays:
+                doc.origin_group = shared
+        sheet.verification_notes.append(f"coverage relays one third-party report ({relayed!r}): "
+                                        "the outlets count as one origin")
     names = name_words(v for values in (sheet.entities or {}).values() for v in (values or []))
 
     for claim in sheet.claims:
@@ -219,6 +246,10 @@ def verify_fact_sheet(sheet: FactSheet, docs: list[SourceDoc]) -> FactSheet:
                                   q, re.I) for q in quotes):
             # A publication stating something without attribution is its reporting, not confirmation.
             claim.status = "reported"
+        if relayed and claim.status == "confirmed" and claim.verification != "official":
+            # "per a new report": the outlets pass on someone else's claim, whatever verbs their copy uses.
+            claim.status = "reported"
+            claim.problems.append("status downgraded: the coverage relays a third-party report")
         official_quotes = [quote_of[sid] for sid in verified if by_id[sid].is_official]
         if claim.status == "reported" and official_quotes and not any(HEDGE_RE.search(q) for q in official_quotes):
             # The developer's/platform's own page states it verbatim: confirmed, not merely reported.
@@ -308,7 +339,7 @@ class FactDesk:
                                      self.settings.reasoning_effort)
             if self.store is not None:
                 self.store.put_facts(key, story.story_id, self.llm.model, PROMPT_VERSION, raw)
-        sheet = verify_fact_sheet(parse_fact_sheet(raw), docs)
+        sheet = verify_fact_sheet(parse_fact_sheet(raw), docs, relayed_report(i.title for i in story.items))
         sheet.from_cache = from_cache
         log.info("FACTS %s: %d claim(s), %d usable, %d contradiction(s)%s", story.story_id, len(sheet.claims),
                  len(sheet.usable_claims), len(sheet.contradictions), " (cached)" if from_cache else "")

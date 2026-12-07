@@ -241,8 +241,11 @@ def rule_checks(article: Article, story: Story, sheet: FactSheet, docs: list[Sou
                        if c.id in used and c.verification == "single_source" and c.status == "reported"]
     if single_reported:
         outlets = sorted({by_doc[sid].outlet for c in single_reported for sid in c.verified_sources if sid in by_doc})
-        named = [o for o in outlets if o and o.lower() in text.lower()]
-        ok = bool(ATTRIBUTION_FA.search(text)) and len(named) == len(outlets)
+        # Each such claim names (one of) its outlet(s); copies of one report need not list every outlet.
+        unnamed = [c.id for c in single_reported
+                   if not any(by_doc[sid].outlet and by_doc[sid].outlet.lower() in text.lower()
+                              for sid in c.verified_sources if sid in by_doc)]
+        ok = bool(ATTRIBUTION_FA.search(text)) and not unnamed
         add(CheckResult("status.reported_attributed", ok, True,
                         "" if ok else f"single-source reporting must be attributed in the text to {', '.join(outlets)}"))
         title_ok = bool(TITLE_HEDGE_FA.search(article.title_fa)) or any(

@@ -12,7 +12,7 @@ import re
 from datetime import timedelta
 
 from .config import Settings
-from .facts import story_status
+from .facts import relayed_report, story_status
 from .models import AUTHORITY_RANK, CheckResult, Claim, FactSheet, GateDecision, Story, utcnow
 from .research import ResearchResult
 from .textutil import entity_key
@@ -22,7 +22,7 @@ NON_OVERRIDABLE_PREFIXES = ("citations.", "facts.", "fabrication.", "status.", "
 RETRYABLE_CHECKS = {"sources.available"}
 # Bump when the editorial rules change what passes: stories rejected under an older policy may then be
 # reconsidered once (see pipeline._eligibility). Combined with prompts.PROMPT_VERSION in policy_version().
-EDITORIAL_POLICY_VERSION = "2.1"
+EDITORIAL_POLICY_VERSION = "2.2"
 
 # Topics where a single medium-authority report is not enough: allegations, legal and labour matters,
 # closures, cancellations, acquisitions, leaks. Extend with `high_risk_patterns` in config/editorial.yaml.
@@ -53,7 +53,10 @@ def story_risk(story: Story, sheet: FactSheet, settings: Settings) -> list[str]:
         reasons.append("rumor")
     if sheet.contradictions:
         reasons.append("conflicting reports")
-    extra = [str(p) for p in ((settings.editorial or {}).get("high_risk_patterns") or []) if str(p).strip()]
+    relayed = relayed_report(i.title for i in story.items)
+    if relayed:
+        reasons.append(f"relays a third-party report ({relayed.lower()})")
+    extra =[str(p) for p in ((settings.editorial or {}).get("high_risk_patterns") or []) if str(p).strip()]
     # Headlines name the topic; claim texts are not scanned (a claim like "players can acquire the DLC" or a
     # game called Death Stranding must not turn ordinary news into a high-risk story).
     for text in (i.title for i in story.items):

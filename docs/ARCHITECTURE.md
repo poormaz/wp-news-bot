@@ -105,7 +105,10 @@ verification each claim is labelled:
   claim the model marked "reported" becomes "confirmed" when an official page states it
   verbatim without hedging;
 * `corroborated` — supported by ≥ 2 independent origins (copies of one press release or of one
-  leak count once: text-overlap grouping + the model's origin attribution);
+  leak count once: text-overlap grouping + the model's origin attribution). When a headline shows
+  the coverage passes on someone else's report («…, per a new report», «Report: …», «reportedly»,
+  «insiders say»; `facts.RELAYED_REPORT_RE`), all non-official outlets count as **one** origin and
+  nothing they state is "confirmed" unless an official source states it;
 * `single_source` — one non-official source;
 * `unverified` — quote or value not found; never shown to the writer.
 
@@ -120,13 +123,19 @@ as the non-blocking check `sources.risk`):
 | Story | Single source must be | Examples |
 |---|---|---|
 | ordinary news | `NEWSBOT_SINGLE_SOURCE_LOW_RISK_MIN_AUTHORITY` (default `medium`) | DSOGaming reporting a PC port's date and features; a patch; a trailer; a developer's statement in an interview |
-| high-risk | `NEWSBOT_SINGLE_SOURCE_MIN_AUTHORITY` (default `high`) | rumors or speculative core claims; any recorded contradiction; headlines about allegations, lawsuits, layoffs, closures, cancellations, acquisitions, leaks (`HIGH_RISK_RE` + `high_risk_patterns`) |
+| high-risk | `NEWSBOT_SINGLE_SOURCE_MIN_AUTHORITY` (default `high`) | rumors or speculative core claims; any recorded contradiction; coverage relaying a third-party report; headlines about allegations, lawsuits, layoffs, closures, cancellations, acquisitions, leaks (`HIGH_RISK_RE` + `high_risk_patterns`) |
 
 `low` authority is never enough on its own. Sources keep their own authority from `sources.yaml`;
-nothing is promoted. A single-source article also has to say so: two blocking rule checks require
-the lead to name every outlet the reported core claims rest on (`status.reported_attributed`) and
-the headline to name the outlet or carry a «گزارش:» style hedge (`status.title_attributed`). The
-model fact check still has to return `pass`.
+nothing is promoted. A single-source article (this includes several outlets relaying one report)
+also has to say so: two blocking rule checks require the lead to attribute each reported core
+claim to an outlet it rests on (`status.reported_attributed`) and the headline to name the outlet
+or carry a «گزارش:» style hedge (`status.title_attributed`). The model fact check still has to
+return `pass`.
+
+Example from live dry run 38498950275: "GTA 6's PC release date is set for 'Q1 2027', per a new
+report" was carried by Eurogamer, VGC, Gematsu, Wccftech and Rock Paper Shotgun and counted as
+three independent origins. Since 2.2 it is one relayed report: a high-risk single source, which
+Eurogamer or VGC (high authority) can carry, published only as «گزارش: …» with the outlet named.
 
 Example from live run 38232433566: Steam confirmed Squadron 42's Q2 2027 window, but the new
 trailer and the wishlist were reported by Gamingbolt alone. That is now ordinary single-source

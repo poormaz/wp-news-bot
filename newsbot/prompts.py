@@ -10,7 +10,7 @@ import re
 
 from .entities import EVENT_TYPES
 
-PROMPT_VERSION = "2.2.0"
+PROMPT_VERSION = "2.3.0"
 
 KINDS = ["news", "rumor", "interview", "feature", "opinion", "guide", "deal", "review", "list", "sponsored", "other"]
 CLAIM_CATEGORIES = ["release_date", "release_window", "price", "platform", "version", "spec", "feature",
@@ -170,7 +170,9 @@ Hard rules:
    unconfirmed rumor or leak. Never upgrade a rumor to a fact. Explain contradictions; never merge them.
    When the core news comes from one publication's own reporting (verification "single_source", status
    "reported"), the lead attributes it to that outlet («به گزارش DSOGaming») and the headline signals it (for
-   example «گزارش: ...» or the outlet's name).
+   example «گزارش: ...» or the outlet's name). The same applies when several outlets only pass on one report,
+   leak or insider: attribute it in the lead to an outlet and, if the claims name it, to the original report
+   («به گزارش VGC و به نقل از ...»), and signal it in the headline; never present it as announced.
    When the source is an interview, column or technical feature, write a news report of the new, verifiable
    information only, attributed to the person who said it («به گفته ...»); never reproduce the writer's
    opinions or evaluations.
