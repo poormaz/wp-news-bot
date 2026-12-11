@@ -32,6 +32,7 @@ from .textutil import (
 
 log = logging.getLogger("newsbot.compose")
 
+QUESTION_RE = re.compile(r"[؟?]")
 LINK_RE = re.compile(r"\[\[\s*(L\d+)\s*\|\s*([^\]\|]{1,80})\]\]")
 MARKER_PREFIX = "poormaz-newsbot v2 nbstory-"
 
@@ -41,9 +42,12 @@ def marker_for(story_id: str) -> str:
 
 
 def word_budget(sheet: FactSheet, settings: Settings) -> tuple[int, int]:
+    """(minimum, maximum) Persian words. The minimum is a floor for every published article: a stub is
+    never published (live run 48718128303 published a 60-word BioShock post). The maximum grows with the
+    verified claims so that length comes from facts, not filler."""
     claims = len(sheet.usable_claims)
-    max_words = min(settings.max_words, 120 + settings.words_per_claim * claims)
-    min_words = min(settings.min_words, max(60, max_words - 120))
+    min_words = settings.min_words
+    max_words = max(min_words + 150, min(settings.max_words, 120 + settings.words_per_claim * claims))
     return min_words, max_words
 
 
@@ -113,7 +117,7 @@ class Composer:
 
     def compose(self, story: Story, sheet: FactSheet, view: dict, links: list[LinkCandidate],
                 feedback: list[str] | None = None, revision: int = 0) -> Article:
-        _, max_words = word_budget(sheet, self.settings)
+        min_words, max_words = word_budget(sheet, self.settings)
         avoid_anchors: list[str] = []
         avoid_openings: list[str] = []
         if self.store is not None:
@@ -121,6 +125,7 @@ class Composer:
                 avoid_anchors.extend(self.store.recent_anchors(link.url, 5))
             avoid_openings = [o[:90] for o in self.store.recent_openings(8)]
         editorial = {
+            "min_words": min_words,
             "max_words": max_words,
             "story_status": view.get("story_status"),
             "is_development_of_earlier_story": story.is_development,
@@ -134,7 +139,7 @@ class Composer:
         # model may only put a link on a name that the target page's title also contains.
         link_rows = [{"id": c.id, "kind": c.kind, "page_title": c.title, "about": c.entity} for c in links
                      if c.kind != "localization"]
-        system = COMPOSE_SYSTEM.replace("{max_words}", str(max_words))
+        system = COMPOSE_SYSTEM.replace("{max_words}", str(max_words)).replace("{min_words}", str(min_words))
         data = self.llm.call_json("compose" if not revision else f"compose_r{revision}", system,
                                   build_compose_input(view, link_rows, editorial), "article", COMPOSE_SCHEMA,
                                   self.settings.max_output_tokens_compose, self.settings.compose_reasoning_effort)
@@ -208,10 +213,13 @@ def ungrounded_links(article: Article, links: list[LinkCandidate]) -> list[str]:
 
 
 def distinct_uncertainties(uncertainties: list[str], body: list[str]) -> list[str]:
-    """Drop open questions the body already states, and repeats among themselves."""
+    """Drop open questions the body already states, repeats among themselves, and anything phrased as a
+    question: a paragraph of questions reads as filler (live post 8166: «برای چه پلتفرم‌هایی ...؟»)."""
     sentences = [s for text in body for s in split_sentences(strip_placeholders(text))]
     kept: list[str] = []
     for item in uncertainties:
+        if QUESTION_RE.search(item):
+            continue
         if any(_same_point(item, s) for s in sentences + kept):
             continue
         kept.append(item)

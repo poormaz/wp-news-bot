@@ -1,5 +1,14 @@
 # Featured images
 
+**Current default (News Bot 2.3, December 2026): `NEWSBOT_IMAGE_POLICY=legacy`.** After the
+first new-bot post (8166, BioShock Memento Mori) went live without an image, the site owner chose
+bot v1's behaviour: copy the source article's `og:image`. The new bot tries the official
+source's image first (press kit, then official pages such as Xbox Wire or a publisher site
+linked from the coverage), then the other outlets, and never publishes a story without an
+image (`NEWSBOT_REQUIRE_IMAGE=1`). The rights situation described below is unchanged: copied
+images can draw copyright complaints, as with bot v1. Set `NEWSBOT_IMAGE_POLICY=safe` to go back
+to licensed images only.
+
 ## Audit
 
 **What happened in the live samples run (GitHub Actions run 37851559690).** All four articles

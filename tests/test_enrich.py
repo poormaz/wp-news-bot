@@ -170,12 +170,14 @@ def test_tag_sanitizing_and_limits():
                           "Third"], 2) == ["Ironvale Chronicles", "Northlight Forge"]
 
 
-def test_tag_policy_avoids_thin_archives(repo):
+def test_covered_tag_policy_avoids_thin_archives(repo):
     web = FakeWeb()
     fake = FakeWordPress(web, existing_posts=[
         {"id": 1, "title": "Old Game خبر اول", "content": "", "status": "publish", "slug": "a", "link": f"{SITE}/a/"},
         {"id": 2, "title": "Old Game خبر دوم", "content": "", "status": "publish", "slug": "b", "link": f"{SITE}/b/"}])
     s, http, wp = clients(repo, web, mode="publish")
+    assert s.tag_create_policy == "always"                   # bot v1 default (AUTO_TAGS_CREATE_MISSING=1)
+    s.tag_create_policy = "covered"                          # opt-in: NEWSBOT_TAG_CREATE_POLICY=covered
     ids, notes = resolve_tags(["Northlight Forge", "Brand New Game", "Old Game"], wp, s, dry_run=False)
     assert ids[0] == 1                                       # existing tag reused
     assert "Brand New Game" not in fake.tags.values()        # no archive for an uncovered entity
@@ -205,3 +207,20 @@ def test_slug_contains_subject_and_is_ascii():
     st.items = [FeedItem("i", "A", "publication", "medium", "primary", "u", "u",
                          "Ironvale Chronicles Launches March 19, 2027", "", __import__("conftest").NOW)]
     assert build_slug(art, st).startswith("ironvale-chronicles")
+
+
+def test_new_game_gets_a_tag_like_bot_v1(repo):
+    """Live post 8166 (BioShock Memento Mori) went out with no tag: the "covered" policy refused a tag for a
+    game no earlier post mentioned. The default now creates it, as bot v1 did."""
+    web = FakeWeb()
+    fake = FakeWordPress(web)
+    s, http, wp = clients(repo, web, mode="publish")
+    ids, notes = resolve_tags(["BioShock Memento Mori"], wp, s, dry_run=False)
+    assert ids and "BioShock Memento Mori" in fake.tags.values()
+
+
+def test_v1_create_missing_switch_is_honoured(repo, clean_env):
+    clean_env.setenv("AUTO_TAGS_CREATE_MISSING", "0")
+    web = FakeWeb()
+    s, http, wp = clients(repo, web, mode="publish")
+    assert s.tag_create_policy == "never"

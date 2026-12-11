@@ -19,10 +19,10 @@ What changed from bot v1 (preserved unchanged in `legacy/bot_v1.py`):
 | Sources per article | 1 | all outlets covering the story + linked official pages + Steam data |
 | Facts | model rewrites one page | claims with verbatim quotes, verified against the sources in code |
 | Non-news (guides, deals, opinion) | published as news | filtered before any API call |
-| Article length | forced 300–650 words | proportional to verified facts; padding rejected |
+| Article length | forced 300–650 words | at least 200 words from verified details and background; padding rejected |
 | Publishing | always one post if anything is pending | explainable quality gate; zero posts is normal |
-| Images | publisher's og:image copied to the media library | no publisher images; press-kit (opt-in) or validated Poormaz-owned artwork only |
-| Tags | a new tag per new entity | existing tags; new tag only for entities with ≥ 2 posts |
+| Images | publisher's og:image copied to the media library | same as v1 by the owner's choice (official source's image first); no post without an image; `NEWSBOT_IMAGE_POLICY=safe` for licensed images only |
+| Tags | a new tag per new entity | same as v1 (existing tag reused, missing tag created) |
 | Internal links | generic "related posts" block, often empty | validated localization pages + related coverage inside the text |
 | Model | `gpt-4o-mini` (workflow override) | `gpt-6-luna` (Responses API, strict JSON schemas), configurable |
 | Cost control | none | per-run / 24h budgets, request cap, usage + cost logged |

@@ -36,11 +36,11 @@ token usage, so v1 token/cost figures below are estimates.
 | Factual accuracy | model rewrites one page; only a word count and final punctuation were validated | claims carry verbatim quotes checked in code; altered numbers are rejected; every number and Latin name in the Persian text must exist in verified sources; model fact check; rumors must be framed | `test_facts.py`, `test_factcheck.py`, `test_pipeline.py::test_model_fact_check_can_veto` |
 | Duplicate prevention | fuzzy English-title similarity vs. DB; WordPress check compares the **English** headline with **Persian** titles (rarely matches) | event-level clustering (topic words, not just the game), persistent story IDs, WordPress fingerprints (marker, cited URLs, entities, event), crash adoption | `test_cluster.py` (5 outlets → 1 story; GTA 6 radio/merch/column → 3 stories), `test_state.py::test_cache_loss_is_recovered_from_wordpress`, `test_pipeline.py::test_crash_after_create_is_adopted_not_duplicated` |
 | Usefulness | 2/5 recent posts were a guide and an opinion column | non-news filtered for free; triage + newsworthiness gate; developments allowed, repeats rejected | §1, `test_ingest.py`, `test_v1_regression.py` |
-| Readability | fixed 450–650-word target encouraged padding (and failed short stories) | no word quota (ceiling proportional to verified facts); padding, repetition, restated points, filler about "the available information", "see also" sentences, clichés, untranslated English, keyword stuffing and repeated openings are rejected; one spelling per name | `test_factcheck.py`, `test_live_regressions.py` |
+| Readability | fixed 450–650-word target encouraged padding (and failed short stories) | a 200-word floor (since 2.3) reached with verified details and background, ceiling proportional to verified facts; padding, repetition, restated points, filler about "the available information", "see also" sentences, clichés, untranslated English, keyword stuffing and repeated openings are rejected; one spelling per name | `test_factcheck.py`, `test_live_regressions.py` |
 | Source diversity | 1 source per article; round-robin over 4 publications | all outlets covering a story, official pages linked from coverage, Steam data; official first-party feeds added; IGN/GameSpot for corroboration | `test_research.py`, `sources.yaml` |
 | Internal links | generic "مطالب مرتبط" list (often empty), localization link for 3 games | links inside the text, only validated targets (200, no redirect, page mentions the game), varied anchors, no self/duplicate links, earlier coverage for developments | `test_enrich.py` |
-| Images | copies the publisher's og:image (rights not established) | no publisher images; press-kit sources (opt-in), Poormaz's own localization artwork, or validated Poormaz fallback artwork (`NEWSBOT_FALLBACK_MEDIA_IDS`, see `docs/IMAGES.md`) | `test_images.py` |
-| Tags | a new tag for every new entity | existing tags; new tags only for entities already covered by ≥ 2 posts | `test_enrich.py::test_tag_policy_avoids_thin_archives` |
+| Images | copies the publisher's og:image (rights not established) | since 2.3 the same by the owner's choice (`NEWSBOT_IMAGE_POLICY=legacy`, official source first, no post without an image); `safe` = no publisher images; press-kit sources (opt-in), Poormaz's own localization artwork, or validated Poormaz fallback artwork (`NEWSBOT_FALLBACK_MEDIA_IDS`, see `docs/IMAGES.md`) | `test_images.py` |
+| Tags | a new tag for every new entity | since 2.3 the same (`always`); `covered` = new tags only for entities already covered by ≥ 2 posts | `test_enrich.py::test_new_game_gets_a_tag_like_bot_v1`, `test_covered_tag_policy_avoids_thin_archives` |
 | Safety | publishes directly | dry-run / draft canary / publish (draft → verify → publish); write guard in code; branches cannot publish | `test_wordpress.py`, `test_workflow.py` |
 | API cost control | none | per-run and 24 h budgets, request cap, usage and cost from every response | `test_llm.py` |
 | Execution time | 16–38 s (measured) | more HTTP (several outlets, official pages) and 3–5 model calls with reasoning; estimated 1–3 min per evaluated story, bounded by an 18-minute step timeout | pending live measurement |
@@ -128,8 +128,21 @@ PR #1 was not merged, so `main` still runs bot v1. Its last three scheduled runs
 | v1 run | What happened | 2.x behaviour |
 |---|---|---|
 | 47654797676 | published Wccftech's "China's Moore Threads Delivers 20,000 MTT S5000 GPUs For A Single AI Cluster" (AI data-centre hardware, not gaming); copied Wccftech's image; created a new tag "MTT S5000" (965) | triage judges gaming relevance (it dropped a non-gaming PC hardware announcement in dry run 38498950275); no publisher images; new tags only for entities with ≥ 2 posts |
-| 47706313673 | published PC Gamer's GTA 6 Steam-statistics piece after a retry for "too short: 283 words < 300"; copied PC Gamer's image | no word quota; no publisher images; facts verified against the source |
-| 47742358257 | Gran Turismo 7 Spec IV Part 2 dropped: first draft "too short: 271 words < 300", retry "incomplete" → nothing posted | no word quota (only truncated output under 60 words is rejected); a failed story is followed by the next candidate |
+| 47706313673 | published PC Gamer's GTA 6 Steam-statistics piece after a retry for "too short: 283 words < 300"; copied PC Gamer's image | no word quota then; since 2.3 a 200-word floor met with verified details rather than filler; facts verified against the source |
+| 47742358257 | Gran Turismo 7 Spec IV Part 2 dropped: first draft "too short: 271 words < 300", retry "incomplete" → nothing posted | no word quota then (since 2.3 a 200-word floor met with verified details); a failed story is followed by the next candidate |
+
+### First live post of the new bot: 8166, BioShock Memento Mori (draft run 48718128303, 2.2)
+
+The `draft` canary on 2026-12-11 chose the right story (six outlets including Xbox Wire, three
+independent origins) and the owner published the draft by hand. The post was a failure for
+readers:
+
+| Defect in post 8166 | Cause in 2.2 | 2.3 fix | Tests |
+|---|---|---|---|
+| about 60 words, three short paragraphs | fact extraction asked for "fewer precise claims" (5 claims, 4 usable); the writer was told "as short as the facts allow, no minimum"; only output under 60 words was blocking | extraction asks for every verifiable detail (typically 8–20 claims: what was shown, platforms, dates, price, studio, other announcements, background); the writer must use every usable claim; `NEWSBOT_MIN_WORDS` (200) is a blocking floor | `test_article_quality.py::test_word_floor_does_not_shrink_with_few_claims`, `test_factcheck.py::test_a_stub_fails_the_length_floor` |
+| last paragraph was two questions («... برای چه پلتفرم‌هایی منتشر خواهد شد؟») | the prompt asked for "open questions", rendered as a paragraph | open points are statements («... هنوز اعلام نشده است»); questions are dropped at render; a question in the body blocks (`style.no_questions`) | `test_factcheck.py::test_question_uncertainties_are_never_rendered`, `test_questions_in_the_body_are_blocked_but_quotes_are_not` |
+| no featured image | policy `safe` and no press-kit, localization or fallback image; official pages linked from coverage did not keep their `og:image` | owner chose v1 behaviour (`legacy`, official image first); official pages keep their image; no image → story skipped before composing; failed upload → post stays a draft | `test_article_quality.py` (image tests) |
+| no tag | `covered` refused a tag for a game no earlier post mentioned | v1 behaviour (`always`) | `test_enrich.py::test_new_game_gets_a_tag_like_bot_v1` |
 
 Scheduled runs also start far less often than the `17 */2 * * *` cron (about every 6–10 hours in
 December; GitHub delays and drops scheduled runs under load). That affects v1 and v2 alike.
@@ -170,7 +183,7 @@ December; GitHub delays and drops scheduled runs under load). That affects v1 an
 
 | Step | Status |
 |---|---|
-| Unit + mocked integration tests (307, incl. regressions built from both live samples runs and dry runs 38272781935 and 38498950275) | passing locally (Python 3.11, same dependency versions as CI) |
+| Unit + mocked integration tests (318, incl. regressions built from both live samples runs, dry runs 38272781935 and 38498950275, and live post 8166) | passing locally (Python 3.11, same dependency versions as CI) |
 | ruff, compileall, actionlint, config validation | passing locally |
 | `tests` workflow on the pull request | runs automatically on GitHub |
 | `samples` workflow run | run 37851559690 by the owner (before these fixes): succeeded; revealed the defects in §4 |

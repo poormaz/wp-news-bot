@@ -186,7 +186,7 @@ class Researcher:
                 continue
             outlet = outlet_display(href, page.site_name)
             doc = self._make_doc(href, outlet, "official", "high", page.title or anchor, page.text, "ok",
-                                 page.published_at, page.links)
+                                 page.published_at, page.links, page.image_url)
             doc.notes.append("official page linked from coverage")
             result.docs.append(doc)
 

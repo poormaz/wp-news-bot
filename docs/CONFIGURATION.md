@@ -54,7 +54,7 @@ read by `newsbot/config.py` is not passed through. Only the file paths (`NEWSBOT
 | Variable | Default | Meaning |
 |---|---|---|
 | `NEWSBOT_MIN_VERIFIED_CLAIMS` | `3` | minimum verified claims to write an article |
-| `NEWSBOT_MIN_WORDS` / `NEWSBOT_MAX_WORDS` | `130` / `900` | there is **no word quota**: `NEWSBOT_MIN_WORDS` is only a soft target (warning `length.target`); only articles under 60 words (truncated output) are rejected. The ceiling is `min(NEWSBOT_MAX_WORDS, 120 + 75 × verified claims)` |
+| `NEWSBOT_MIN_WORDS` / `NEWSBOT_MAX_WORDS` | `200` / `900` | `NEWSBOT_MIN_WORDS` is a **blocking floor** for every article (`length.minimum`; since 2.3, after a 60-word stub went live as post 8166). The writer reaches it with the fact sheet's details and background; padding is still caught, and a story whose facts cannot fill it is rejected. The ceiling is `max(min + 150, min(NEWSBOT_MAX_WORDS, 120 + 75 × verified claims))` |
 | `NEWSBOT_WORDS_PER_CLAIM` | `75` | words allowed per verified claim (anti-padding) |
 | `NEWSBOT_ALLOW_SINGLE_SOURCE` | `1` | allow a core claim backed by one non-official source if its authority suffices (checked per core claim) |
 | `NEWSBOT_SINGLE_SOURCE_LOW_RISK_MIN_AUTHORITY` | `medium` | authority a single source needs for **ordinary** news (release dates, PC ports, patches, trailers, interviews). Such an article must also name the outlet in the text and attribute the headline (`status.reported_attributed`, `status.title_attributed`) and pass the model fact check like any other. `low` authority is never enough alone |
@@ -92,13 +92,14 @@ read by `newsbot/config.py` is not passed through. Only the file paths (`NEWSBOT
 |---|---|---|
 | `CAT_ALL`, `CAT_GAMING`, `CAT_HARDWARE`, `WP_CATEGORY_ID` | workflow: 2 / 18 / 19 | same category scheme as v1; reviews are never assigned by the news bot |
 | `WP_TAGS_ENABLED`, `WP_TAGS_MAX` | `1`, `2` (max 3) | entity tags |
-| `NEWSBOT_TAG_CREATE_POLICY` | `covered` | `never`, `covered` (create only if ≥ N posts mention the entity), `always` |
+| `NEWSBOT_TAG_CREATE_POLICY` | `always` | `always` (bot v1 behaviour: create a missing tag), `covered` (create only if ≥ N posts mention the entity), `never`. Without this variable, v1's `AUTO_TAGS_CREATE_MISSING=0` selects `never` |
 | `NEWSBOT_TAG_CREATE_MIN_POSTS` | `2` | N for `covered` |
 | `SEO_INTERNAL_LINKS_ENABLED`, `SEO_INTERNAL_LINKS_MAX` | `1`, `3` (max 4) | contextual internal links |
 | `NEWSBOT_VALIDATE_LINKS` | `1` | require HTTP 200 without redirect |
 | `NEWSBOT_RANKMATH` | `1` | set Rank Math title/description/focus keyword |
 | `NEWSBOT_SOURCE_LINKS_NOFOLLOW` | `1` | `rel=nofollow` on source links (v1 behaviour) |
-| `NEWSBOT_IMAGE_POLICY` | `safe` | `safe` (press kits / Poormaz artwork / fallback), `none`, `legacy` (v1 copying; not recommended) |
+| `NEWSBOT_IMAGE_POLICY` | `legacy` | `legacy` (bot v1 behaviour, chosen by the site owner in December 2026: copy the source article's `og:image`, official source first), `safe` (press kits / Poormaz artwork / fallback only), `none` |
+| `NEWSBOT_REQUIRE_IMAGE` | `1` | like bot v1, a story without a usable featured image is not published: it is rejected before any compose call (`image.available`) and the next candidate is tried; if the upload fails during publishing, the post stays a draft |
 | `NEWSBOT_FALLBACK_MEDIA_IDS` | empty | Poormaz-owned artwork already in the media library, used when nothing licensed is available: `123,456` or `gaming=123,456; hardware=789; default=321`. Rotated per story; each ID is checked (`GET /wp/v2/media/{id}` must return an image) before use. See `docs/IMAGES.md` |
 | `NEWSBOT_FALLBACK_MEDIA_ID` | `0` | single fallback ID (older setting; added to `default`) |
 | `NEWSBOT_REUSE_LOCALIZATION_IMAGE` | `1` | reuse `featured_media` of the matching localization page |

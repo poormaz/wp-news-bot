@@ -198,3 +198,36 @@ def test_revision_feedback_is_actionable(ctx):
 
 def test_strip_placeholders():
     assert strip_placeholders("متن [[L1|زیرنویس فارسی]] تمام") == "متن زیرنویس فارسی تمام"
+
+
+# News Bot 2.3: live post 8166 (BioShock Memento Mori) was a 60-word stub ending in a paragraph of questions.
+LIVE_8166_QUESTIONS = [
+    "BioShock Memento Mori برای چه پلتفرم‌هایی منتشر خواهد شد؟",
+    "جزئیات گیم‌پلی و داستان بازی فراتر از توضیح کوتاه معرفی چیست؟",
+]
+
+
+def test_a_stub_fails_the_length_floor(ctx):
+    stub = copy.deepcopy(IRONVALE_ARTICLE)
+    stub["sections"] = [{"heading_fa": "", "paragraphs": [
+        {"text": "تریلر تازه این بازی شهر Ashmere را نشان می‌دهد.", "claim_ids": ["C4"]}]}]
+    stub["uncertainties_fa"] = []
+    article, results = ctx(stub)
+    assert article.word_count < 130 and "length.minimum" in failed(results)
+
+
+def test_question_uncertainties_are_never_rendered(ctx):
+    data = copy.deepcopy(IRONVALE_ARTICLE)
+    data["uncertainties_fa"] = LIVE_8166_QUESTIONS
+    article, _ = ctx(data)
+    assert article.uncertainties == [] and "؟" not in article.html
+    from newsbot.compose import distinct_uncertainties
+    assert distinct_uncertainties(["سیستم مورد نیاز نسخه PC هنوز اعلام نشده است."], []) == [
+        "سیستم مورد نیاز نسخه PC هنوز اعلام نشده است."]
+
+
+def test_questions_in_the_body_are_blocked_but_quotes_are_not(ctx):
+    _, results = ctx(with_paragraph("آیا نسخه Nintendo Switch 2 هم عرضه می‌شود؟", ["C6"]))
+    assert "style.no_questions" in failed(results)
+    _, results = ctx(with_paragraph("شعار تریلر تازه «چه کسی Ashmere را نجات می‌دهد؟» است.", ["C4"]))
+    assert "style.no_questions" not in failed(results)

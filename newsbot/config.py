@@ -139,7 +139,7 @@ class Settings:
     cat_reviews: int = 0
     tags_enabled: bool = True
     tags_max: int = 2
-    tag_create_policy: str = "covered"
+    tag_create_policy: str = "always"
     tag_create_min_posts: int = 2
     rankmath_enabled: bool = True
     wp_recent_posts: int = 40
@@ -164,7 +164,7 @@ class Settings:
 
     # Editorial
     min_verified_claims: int = 3
-    min_words: int = 130
+    min_words: int = 200
     max_words: int = 900
     words_per_claim: int = 75
     rumor_policy: str = "corroborated"
@@ -188,7 +188,8 @@ class Settings:
     validate_links: bool = True
 
     # Images
-    image_policy: str = "safe"
+    image_policy: str = "legacy"
+    require_image: bool = True
     fallback_featured_media_id: int = 0
     # Poormaz-owned artwork already in the media library, by content type ("default" for any).
     fallback_featured_media_ids: dict = field(default_factory=dict)
@@ -356,7 +357,10 @@ def load_settings(mode: str | None = None, repo_root: Path | None = None) -> Set
     s.cat_reviews = env_int("CAT_REVIEWS", 0, 0)
     s.tags_enabled = _first_env("WP_TAGS_ENABLED", "AUTO_TAGS_ENABLED", default="1") == "1"
     s.tags_max = max(0, min(3, int(_first_env("WP_TAGS_MAX", "AUTO_TAGS_MAX", default="2") or 2)))
-    s.tag_create_policy = env_choice("NEWSBOT_TAG_CREATE_POLICY", "covered", ("never", "covered", "always"))
+    # Bot v1 created missing tags (AUTO_TAGS_CREATE_MISSING, default 1); the owner kept that behaviour.
+    v1_create = _first_env("AUTO_TAGS_CREATE_MISSING", default="1") == "1"
+    s.tag_create_policy = env_choice("NEWSBOT_TAG_CREATE_POLICY", "always" if v1_create else "never",
+                                     ("never", "covered", "always"))
     s.tag_create_min_posts = env_int("NEWSBOT_TAG_CREATE_MIN_POSTS", 2, 1, 20)
     s.rankmath_enabled = env_bool("NEWSBOT_RANKMATH", True)
     s.wp_recent_posts = env_int("NEWSBOT_WP_RECENT_POSTS", 40, 10, 100)
@@ -376,7 +380,7 @@ def load_settings(mode: str | None = None, repo_root: Path | None = None) -> Set
     s.steam_search = env_bool("NEWSBOT_STEAM_SEARCH", True)
 
     s.min_verified_claims = env_int("NEWSBOT_MIN_VERIFIED_CLAIMS", 3, 1, 10)
-    s.min_words = env_int("NEWSBOT_MIN_WORDS", 130, 60, 600)
+    s.min_words = env_int("NEWSBOT_MIN_WORDS", 200, 60, 600)
     s.max_words = env_int("NEWSBOT_MAX_WORDS", 900, 200, 2000)
     s.words_per_claim = env_int("NEWSBOT_WORDS_PER_CLAIM", 75, 30, 200)
     s.rumor_policy = env_choice("NEWSBOT_RUMOR_POLICY", "corroborated", ("reject", "corroborated"))
@@ -400,7 +404,11 @@ def load_settings(mode: str | None = None, repo_root: Path | None = None) -> Set
     s.localization_file = root / _env("LOCALIZATION_PAGES_FILE", "localization_pages.yaml")
     s.validate_links = env_bool("NEWSBOT_VALIDATE_LINKS", True)
 
-    s.image_policy = env_choice("NEWSBOT_IMAGE_POLICY", "safe", ("none", "safe", "legacy"))
+    # The site owner chose bot v1's behaviour (copy the source article's image) in December 2026; "safe"
+    # uses only press-kit images, Poormaz localization artwork and NEWSBOT_FALLBACK_MEDIA_IDS.
+    s.image_policy = env_choice("NEWSBOT_IMAGE_POLICY", "legacy", ("none", "safe", "legacy"))
+    # Like bot v1, a story without a usable featured image is not published (the next candidate is tried).
+    s.require_image = env_bool("NEWSBOT_REQUIRE_IMAGE", True)
     s.fallback_featured_media_id = env_int("NEWSBOT_FALLBACK_MEDIA_ID", 0, 0)
     s.fallback_featured_media_ids = parse_media_ids(_env("NEWSBOT_FALLBACK_MEDIA_IDS"), s.fallback_featured_media_id)
     s.reuse_localization_image = env_bool("NEWSBOT_REUSE_LOCALIZATION_IMAGE", True)

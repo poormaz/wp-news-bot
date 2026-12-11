@@ -10,7 +10,7 @@ import re
 
 from .entities import EVENT_TYPES
 
-PROMPT_VERSION = "2.3.0"
+PROMPT_VERSION = "2.4.0"
 
 KINDS = ["news", "rumor", "interview", "feature", "opinion", "guide", "deal", "review", "list", "sponsored", "other"]
 CLAIM_CATEGORIES = ["release_date", "release_window", "price", "platform", "version", "spec", "feature",
@@ -150,7 +150,11 @@ Rules:
    newsworthiness: would Persian-speaking players find this genuinely useful? Minor promotions, trivial
    social posts, filler and recycled news are low significance.
 10. open_questions: important things the documents do not answer (for example price, other platforms).
-11. Return 3 to 15 claims. Prefer fewer precise claims to many vague ones. No marketing adjectives.
+11. Extract every distinct, verifiable detail of this story that a reader would want, typically 8 to 20 claims
+   when the documents contain them: what was announced or shown (trailer, gameplay, story, setting, features),
+   platforms, release date or window, price and editions, developer, publisher and key people, other
+   announcements made together with it, and background the documents state (earlier games in the series,
+   previous events). Each claim stays precise and atomic; no vague claims and no marketing adjectives.
 12. Never turn the writer's opinions, evaluations, predictions or speculation into claims (if unavoidable,
    status "speculative"). Statements made by developers or publishers in an interview are claims attributed
    to that person; quote them verbatim in support."""
@@ -180,13 +184,15 @@ Hard rules:
    experience, testing, benchmarks, interviews, exclusives or quotations. Only quote text that appears as a
    quote in a claim, with attribution.
 5. Write a NEW article for Persian readers. Do not translate or mirror the structure of any source article.
-6. Length must follow the available information: at most {{max_words}} Persian words, and as short as the facts
-   allow (there is no minimum). Short and useful beats long and padded. Say each point exactly once. No filler: no restating an earlier sentence
+6. Write a complete news report: use every usable claim of the fact sheet (core, supporting and background)
+   unless it repeats another one or is irrelevant to this story. Length: {{min_words}} to {{max_words}} Persian
+   words. Reach the length with verified details and background from the fact sheet, never with filler.
+   Say each point exactly once. No filler: no restating an earlier sentence
    in other words, no comments about the information itself («اطلاعات موجود ...»، «جزئیات منتشرشده ...»، «طبق
    اطلاعات تأییدشده»), no advice to readers («مشترکان باید ...»), and no conclusions, implications or
    consequences («بنابراین ...»، «در نتیجه ...») unless a claim states them.
-7. Where the facts allow, cover: what happened; which games, platforms or players are affected; useful verified
-   background. Skip any part without facts.
+7. Cover, in this order where the facts allow: the news itself; the details (what was shown or changed, features,
+   story or setting); availability (platforms, date, price, editions); who makes it; verified background.
 8. Style: natural, fluent, professional Persian newsroom prose. Short paragraphs of 2 to 4 sentences. No hype,
    no clickbait, no exclamation marks, no rhetorical questions, no clichéd openers such as «در دنیای
    بازی‌های ویدیویی»، «همان‌طور که می‌دانید»، «در این مقاله» or «خبر خوب برای طرفداران». Do not open with the
@@ -201,9 +207,10 @@ Hard rules:
    the link. Never write a sentence to point to another page («... را هم ببینید»، «پوشش پیشین ما»، «خبر
    مرتبط»), never describe the linked page, never mention Poormaz, never link in the lead or a heading, and
    use each candidate at most once. Skip links that do not fit. Never write URLs or invent links.
-12. uncertainties_fa: at most three short Persian sentences, each a distinct open question taken from the fact
-   sheet's open_questions or contradictions (empty if none). State each unknown once, in one place: whatever
-   is in uncertainties_fa must NOT also be said in the body.
+12. uncertainties_fa: at most two short Persian statements (never questions, no «؟») about important things not
+   announced yet, taken from the fact sheet's open_questions or contradictions, for example «پلتفرم‌ها و تاریخ
+   انتشار بازی هنوز اعلام نشده است.» (empty if none). State each unknown once, in one place: whatever is in
+   uncertainties_fa must NOT also be said in the body.
 13. SEO: title_fa is a natural Persian headline (max ~80 characters) that includes the main game or product
    name in English when the story is about one and reflects claim status (rumor => «شایعه» or «گزارش»).
    meta_title_fa max 60 characters. meta_description_fa 110 to 155 characters summarizing the key fact.

@@ -11,8 +11,9 @@ under the default "safe" policy:
   4. no featured image (the theme's default applies).
 Every media-library ID (2 and 3) is checked to exist as an image before it is used, so a
 deleted or mistyped ID never ends up on a post.
-The "legacy" policy reproduces bot v1 (copy the source page's og:image) and exists
-only for an explicit, informed opt-in.
+The "legacy" policy reproduces bot v1 (copy the source page's og:image). The site owner chose it as
+the default in December 2026 (NEWSBOT_IMAGE_POLICY); it tries the official source's image first
+(press kit, then official pages such as Xbox Wire), then the other outlets in research order.
 """
 
 from __future__ import annotations
@@ -119,7 +120,7 @@ def choose_featured_image(policy: str, docs: list[SourceDoc], localization: dict
     if policy == "none":
         return ImageChoice(basis="disabled by policy")
     if policy == "legacy":
-        for doc in docs:
+        for doc in sorted(docs, key=lambda d: (d.image_rights != "press_kit", not d.is_official)):
             if doc.image_url and http is not None:
                 data = download_image(http, doc.image_url)
                 if data:

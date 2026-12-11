@@ -48,8 +48,8 @@ def test_publish_flow_and_second_run_is_idempotent(repo):
     assert report.published[0]["link"].endswith(f"/{post['slug']}/")
     story = next(s for s in report.stories if s["decision"] == "published")
     assert story["public_check"]["h1_count"] == 1 and story["verification"] == ["ok"]
-    assert story["image"]["media_id"] == 0                      # no publisher image copied
-    writes = web.writes()
+    assert story["image"]["media_id"] == 0                      # image policy "safe" in this fixture
+    writes = [w for w in web.writes() if not w.endswith("/wp/v2/tags")]   # missing tags are created (v1)
     assert writes[0].endswith("/wp/v2/posts") and writes[-1].endswith(f"/wp/v2/posts/{post['id']}")
 
     again, web2, _, ai2 = build(repo, "publish", web=web)

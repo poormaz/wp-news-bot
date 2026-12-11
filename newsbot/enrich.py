@@ -186,13 +186,13 @@ class LinkBuilder:
 # ---------------------------------------------------------------------------
 # Categories, tags, slug
 # ---------------------------------------------------------------------------
-def content_type_for(article: Article, story: Story) -> str:
+def content_type_for(article: Article | None, story: Story) -> str:
     kinds = {e.kind for i in story.items for e in i.entities if e.key == story.primary_entity}
     if "hardware" in kinds:
         return "hardware"
     if "game" in kinds or "franchise" in kinds:
         return "gaming"
-    if article.content_type in ("gaming", "hardware", "general"):
+    if article is not None and article.content_type in ("gaming", "hardware", "general"):
         return article.content_type
     return "hardware" if HARDWARE_HINT.search(story.headline) else "gaming"
 

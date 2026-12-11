@@ -463,6 +463,13 @@ def repo(tmp_path, clean_env):
     clean_env.setenv("CAT_GAMING", "18")
     clean_env.setenv("CAT_HARDWARE", "19")
     clean_env.setenv("NEWSBOT_RESPECT_ROBOTS", "1")
+    # Pipeline mechanics are tested without images; tests/test_article_quality.py covers the production
+    # defaults (copy the source image, never publish without one).
+    clean_env.setenv("NEWSBOT_IMAGE_POLICY", "safe")
+    clean_env.setenv("NEWSBOT_REQUIRE_IMAGE", "0")
+    # The synthetic fixture articles are 70 to 170 words (the previous absolute minimum was 60);
+    # tests/test_article_quality.py checks the 200-word production default.
+    clean_env.setenv("NEWSBOT_MIN_WORDS", "60")
     return tmp_path
 
 

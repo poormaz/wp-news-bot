@@ -43,8 +43,9 @@ HEDGE_FA = re.compile(r"(شایعه|گزارش|تأیید نشده|تایید ن
 TITLE_HEDGE_FA = re.compile(r"(شایعه|گزارش|احتمال|ادعا|لیک|فاش|افشا|ظاهراً|ظاهرا)")
 ATTRIBUTION_FA = re.compile(r"(به گزارش|طبق گزارش|بنا بر گزارش|به نقل از|گزارش داده|گزارش کرده|اعلام کرد|"
                             r"اعلام کرده|اعلام شد|منتشر کرده|به گفته|بر اساس|طبق اعلام|براساس)")
-ABSOLUTE_MIN_WORDS = 60
 PERSIAN_QUOTE = re.compile(r"«([^»]{3,400})»")
+QUOTED_TEXT = re.compile(r"«[^»]*»|\"[^\"]*\"|“[^”]*”")
+QUESTION_MARK = re.compile(r"[؟?]")
 # Sentences that only point readers elsewhere ("see our earlier coverage"); links belong on names instead.
 POINTER_FA = re.compile(
     r"(را (?:هم |نیز )?(?:ببینید|ببینند|بخوانید|بخوانند|دنبال کنید|مطالعه کنید)|سر بزنید|سر بزنند|"
@@ -177,16 +178,19 @@ def rule_checks(article: Article, story: Story, sheet: FactSheet, docs: list[Sou
     add(CheckResult("structure.lead", bool(article.lead.get("text")), True, "lead paragraph missing"
                     if not article.lead.get("text") else ""))
     add(CheckResult("structure.paragraphs", len(body_paragraphs) >= 2, True, f"{len(body_paragraphs)} paragraph(s)"))
-    # No word quota: a short article that states the verified facts once is the goal. Only output too short
-    # to be a news article at all (truncated or empty) is blocking; the soft target is a warning.
-    add(CheckResult("length.minimum", article.word_count >= ABSOLUTE_MIN_WORDS, True,
-                    f"{article.word_count} words < {ABSOLUTE_MIN_WORDS}" if article.word_count < ABSOLUTE_MIN_WORDS
+    # A floor for every published article (NEWSBOT_MIN_WORDS): a 60-word stub went live in run 48718128303.
+    # The article reaches it with the fact sheet's details and background; filler is caught by the
+    # style and model checks, and a story whose facts cannot fill it is rejected, not padded.
+    add(CheckResult("length.minimum", article.word_count >= min_words, True,
+                    f"{article.word_count} words < minimum {min_words}" if article.word_count < min_words
                     else f"{article.word_count} words"))
-    add(CheckResult("length.target", article.word_count >= min_words, False,
-                    f"{article.word_count} words (soft target {min_words})" if article.word_count < min_words else ""))
     add(CheckResult("length.no_padding", article.word_count <= int(max_words * 1.15), True,
                     f"{article.word_count} words > budget {max_words} for {len(usable)} verified claims"
                     if article.word_count > int(max_words * 1.15) else ""))
+    questions = [p.get("text", "")[:80] for p in body_paragraphs
+                 if QUESTION_MARK.search(QUOTED_TEXT.sub("", p.get("text", "")))]
+    add(CheckResult("style.no_questions", not questions, True,
+                    "question(s) in the article: " + " | ".join(questions[:3]) if questions else ""))
     headings = sum(1 for s in article.sections if s.get("heading_fa"))
     add(CheckResult("structure.headings", headings <= 5 and (headings == 0 or len(article.sections) >= 2), False,
                     f"{headings} heading(s) for {len(article.sections)} section(s)"))
@@ -356,8 +360,11 @@ def llm_check(article: Article, sheet_view: dict, llm: LLMClient, settings: Sett
 
 
 FIXABLE = {
-    "length.minimum": "The article is too short to be a news article; state the verified core claims "
-                      "(never invent anything or pad).",
+    "length.minimum": "The article is too short. Use every usable claim of the fact sheet (details of what was "
+                      "announced or shown, platforms, dates, price, developer, verified background); never invent "
+                      "anything or pad.",
+    "style.no_questions": "Rewrite every question as a statement (for example what has not been announced yet); "
+                          "no question marks outside quotations.",
     "length.no_padding": "The article is too long for the available facts; remove repetition and filler.",
     "citations.every_paragraph": "Every paragraph must list the claim ids it relies on.",
     "citations.verified_only": "Only cite claim ids that exist in the fact sheet.",

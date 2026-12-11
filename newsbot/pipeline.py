@@ -37,7 +37,7 @@ from .entities import EntityExtractor, Gazetteer, classify_persian_event, events
 from .factcheck import llm_check, revisable, revision_feedback, rule_checks
 from .facts import FactDesk, compose_view, story_status
 from .httpclient import HttpClient
-from .images import choose_featured_image
+from .images import ImageChoice, choose_featured_image
 from .ingest import fetch_feed, load_sources, manual_item, prefilter, read_manual_links
 from .llm import BudgetExceeded, Ledger, LLMBadOutput, LLMClient, LLMError, LLMTransient, LLMUnavailable
 from .models import Article, CheckResult, FactSheet, Story, utcnow
@@ -641,6 +641,17 @@ class Pipeline:
                 return self._reject(story, record, early.to_dict(), cost_before, len(story.outlets))
 
             localization = find_localization(story, self.localizations, sheet.entities.get("games"))
+            # Chosen before composing: like bot v1, a story without a usable featured image is not
+            # published (NEWSBOT_REQUIRE_IMAGE) and costs no compose or fact-check calls.
+            image = choose_featured_image(s.image_policy, docs, localization, s.fallback_featured_media_ids,
+                                          s.reuse_localization_image, self.http,
+                                          content_type=content_type_for(None, story), seed=story.story_id,
+                                          media_ok=self._media_ok)
+            record["image"] = {"media_id": image.media_id, "basis": image.basis, "upload_from": image.source_url}
+            if s.require_image and not (image.media_id or image.upload):
+                gate = decide(pre_checks + [CheckResult("image.available", False, True,
+                                                         f"no usable featured image ({image.basis})")])
+                return self._reject(story, record, gate.to_dict(), cost_before, len(story.outlets))
             links = LinkBuilder(s, self.http, self.wp, self.store).candidates(story, localization)
             view = normalize_view(compose_view(sheet, docs), display_names(s))
             min_words, max_words = word_budget(sheet, s)
@@ -694,7 +705,7 @@ class Pipeline:
                 return self._reject(story, record, decision.to_dict(), cost_before, len(story.outlets),
                                     article=article)
             record["gate"] = decision.to_dict()
-            return self._publish(story, sheet, research, article, localization, record, cost_before)
+            return self._publish(story, sheet, research, article, localization, record, cost_before, image)
         except (LLMTransient, LLMBadOutput, WordPressError) as exc:
             transient = isinstance(exc, LLMTransient) or getattr(exc, "transient", False)
             if isinstance(exc, WordPressError):
@@ -794,7 +805,7 @@ class Pipeline:
 
     # -- publishing ------------------------------------------------------------------------
     def _publish(self, story: Story, sheet: FactSheet, research: ResearchResult, article: Article,
-                 localization: dict | None, record: dict, cost_before: float) -> str:
+                 localization: dict | None, record: dict, cost_before: float, image: ImageChoice | None = None) -> str:
         s = self.s
         content_type = content_type_for(article, story)
         categories = pick_categories(content_type, s)
@@ -803,9 +814,10 @@ class Pipeline:
         tag_ids, tag_notes = resolve_tags(tag_names or [story.primary_display], self.wp, s,
                                           dry_run=s.mode == "dry-run")
         tag_notes = skipped_tags + tag_notes
-        image = choose_featured_image(s.image_policy, research.usable_docs, localization,
-                                      s.fallback_featured_media_ids, s.reuse_localization_image, self.http,
-                                      content_type=content_type, seed=story.story_id, media_ok=self._media_ok)
+        if image is None:
+            image = choose_featured_image(s.image_policy, research.usable_docs, localization,
+                                          s.fallback_featured_media_ids, s.reuse_localization_image, self.http,
+                                          content_type=content_type, seed=story.story_id, media_ok=self._media_ok)
         meta_title = article.meta_title_fa[:65]
         meta_desc = article.meta_description_fa[:160]
         record.update({"categories": categories, "content_type": content_type, "slug": slug, "tags": tag_ids,
@@ -814,7 +826,11 @@ class Pipeline:
         record["llm_cost_usd"] = round(self.ledger.cost - cost_before, 6)
         fact_values = sorted({n for c in sheet.usable_claims for n in extract_numbers(c.value or c.text_en)})
 
+        # The article is reviewable in the job log itself (artifacts need a download): title, size, image, tags.
+        log.info("ARTICLE %s | %s | %d words, %d claims | image: %s | tags: %s", story.story_id, article.title_fa,
+                 article.word_count, len(sheet.usable_claims), image.basis, tag_names or [story.primary_display])
         if s.mode == "dry-run":
+            log.info("ARTICLE TEXT %s:\n%s", story.story_id, article.plain_text)
             self.store.update_story(story.story_id, status="dry_run_pass")
             self._write_article_artifact(story, article, record)
             self._record(story, "dry_run_pass", ["passed the quality gate; dry-run made no WordPress writes"],
@@ -838,7 +854,7 @@ class Pipeline:
                 media = self.wp.upload_media(content, f"{slug[:60]}-{story.story_id[:6]}.{ext}", mime, article.title_fa)
                 media_id = int(media["id"])
             except WordPressError as exc:
-                self.report.warnings.append(f"featured image upload failed (post continues without it): {exc}")
+                self.report.warnings.append(f"featured image upload failed: {exc}")
                 media_id = 0
         payload = {"title": article.title_fa, "content": article.html, "slug": slug, "excerpt": meta_desc,
                    "categories": categories, "tags": tag_ids}
@@ -864,7 +880,11 @@ class Pipeline:
 
         status = "draft"
         link = post.get("link", "")
-        if s.mode == "publish":
+        if s.mode == "publish" and s.require_image and not media_id:
+            # The image upload failed after the story was chosen: never publish without an image.
+            self.report.warnings.append(f"post {post_id} stays a draft: no featured image")
+            record["kept_draft"] = "featured image upload failed (NEWSBOT_REQUIRE_IMAGE)"
+        elif s.mode == "publish":
             published = self.wp.update_post(post_id, {"status": "publish"})
             status = published.get("status", "publish")
             link = published.get("link", link)
