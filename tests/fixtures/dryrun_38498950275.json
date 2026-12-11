@@ -1,0 +1,28 @@
+{
+  "_about": "Decisions logged by the live dry run of GitHub Actions run 38498950275 (head d256d25, News Bot 2.1): 155 feed items, 52 eligible stories, 1 candidate evaluated and passed. Copied from the job log; the run report artifact could not be downloaded from the development environment (proxy 403), so the fact sheet and the Persian article are not available and the tests use clearly labelled stand-in claims.",
+  "run_id": 38498950275,
+  "head_sha": "d256d25a49a3eed3181d8bc6a383d36231c088a4",
+  "mode": "dry-run",
+  "feeds_ok": ["Gamingbolt", "DSOGaming", "Wccftech", "PC Gamer", "PlayStation Blog", "Xbox Wire", "IGN", "GameSpot",
+               "Eurogamer", "VGC", "Gematsu", "Rock Paper Shotgun"],
+  "counts": {"feed_items": 155, "new_items": 143, "prefiltered": 19, "clusters": 191, "multi_source_clusters": 14,
+             "eligible_stories": 52, "candidates": 1, "candidates_not_evaluated": 48, "rejected": 3,
+             "llm_requests": 5, "estimated_cost_usd": 0.003589, "elapsed_seconds": 69.3},
+  "triage_rejections": [
+    {"story_id": "8908e571508a73c5", "reason": "triage: not news (The headline promotes Battlefield 6 access through EA Play rather than reporting a game development update.)"},
+    {"story_id": "791969398c9e4df2", "reason": "triage: not news (This is a general PC hardware announcement with no stated gaming-specific development.)"},
+    {"story_id": "72673fe209d84198", "reason": "triage: not news (The headline appears to discuss how a PC port looks rather than announce an official release or new platform plan.)"}
+  ],
+  "candidate": {
+    "story_id": "094c9a1dd0167c9b",
+    "headline": "GTA 6's PC release date is set for \"Q1 2027\", per a new report",
+    "outlets": ["Eurogamer", "VGC", "Gematsu", "Wccftech", "Rock Paper Shotgun"],
+    "score": 2.55,
+    "research": {"documents": 5, "usable": 3, "independent_groups": 3},
+    "facts": {"claims": 3, "usable": 3, "contradictions": 0},
+    "revisions": [["length.minimum"]],
+    "factcheck_verdict": "pass",
+    "decision": "DRY_RUN_PASS | passed the quality gate; dry-run made no WordPress writes"
+  },
+  "defect": "The outlets only relay one third-party report, yet they were counted as 3 independent origin groups, so the core claims could pass as 'corroborated' and the blocking attribution checks (single-source only) did not apply."
+}
