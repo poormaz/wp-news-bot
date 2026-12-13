@@ -1,20 +1,18 @@
-"""Decide whether a scheduled run should post now: one post per hour, at most 3 tries per hour.
+"""Decide whether this run should post now: one post per hour, at most 3 tries per hour.
 
-GitHub starts scheduled workflows late or not at all when it is busy: in December 2026 the
-"every 2 hours" cron ran only 1 to 3 times a day and the site went many hours without a post.
-The workflow is therefore triggered every 15 minutes, and this check lets a scheduled run go
-ahead only when all of these hold:
+Hourly runs (the chain started by schedule_next_run.py, and the backup cron) go ahead only when:
 
 1. the bot account has not published a post in the current hour (UTC);
-2. its latest post is at least MIN_GAP_MINUTES old (default 30), so two posts never land
-   minutes apart around the turn of the hour;
-3. no earlier scheduled run in this hour has already run the bot. That run made the hour's
-   attempt: the workflow runs the bot and, if nothing was posted, retries it up to
-   BOT_RETRIES times (default 2). After that the bot waits for the next hour.
+2. no earlier run in this hour has already run the bot. That run made the hour's attempt:
+   the workflow runs the bot and, if nothing was posted, retries it up to BOT_RETRIES times
+   (default 2). After that the bot waits for the next hour.
 
-Manual runs ("Run workflow") always go ahead. If a check itself fails (WordPress or the
-GitHub API slow or unreachable), the run goes ahead too: missing a post is worse than an
-extra try.
+If the latest post is less than MIN_GAP_MINUTES old (default 30; e.g. a retry posted at :50),
+the run waits out the rest of the gap instead of skipping the hour.
+
+A manual "Run workflow" click (with "hourly" unticked) always posts. If a check itself fails
+(WordPress or the GitHub API slow or unreachable), the run goes ahead too: missing a post is
+worse than an extra try.
 
 Standard library only: it runs before Python dependencies are installed, so a skipped run
 takes a few seconds. Writes run=true/false to $GITHUB_OUTPUT.
@@ -26,6 +24,7 @@ import base64
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -59,13 +58,13 @@ def last_post_time() -> datetime | None:
 
 
 def bot_already_ran_this_hour(now: datetime) -> bool:
-    """True when an earlier scheduled run in this UTC hour got past this check and ran the bot."""
+    """True when an earlier run in this UTC hour got past this check and ran the bot."""
     repo = os.environ["GITHUB_REPOSITORY"]
     auth = "Bearer " + os.environ["GITHUB_TOKEN"]
     workflow = os.environ.get("WORKFLOW_FILE", "newsbot.yml")
     this_run = os.environ.get("GITHUB_RUN_ID", "")
     hour_start = now.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
-    query = urllib.parse.urlencode({"event": "schedule", "created": f">={hour_start}", "per_page": 20})
+    query = urllib.parse.urlencode({"created": f">={hour_start}", "per_page": 20})
     runs = _get_json(f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs?{query}", auth)
     for run in runs.get("workflow_runs") or []:
         if str(run.get("id")) == this_run:
@@ -77,27 +76,31 @@ def bot_already_ran_this_hour(now: datetime) -> bool:
     return False
 
 
-def decide(event: str, now: datetime, last_post_fn=last_post_time, ran_fn=bot_already_ran_this_hour,
-           min_gap: int = 30) -> tuple[bool, str]:
-    if event != "schedule":
-        return True, f"{event or 'manual'} run: posting without the hourly check"
+def decide(hourly: bool, now: datetime, last_post_fn=last_post_time, ran_fn=bot_already_ran_this_hour,
+           min_gap: int = 30) -> tuple[bool, str, float]:
+    """Return (run, reason, minutes to wait before running)."""
+    if not hourly:
+        return True, "manual run: posting now, without the hourly check", 0.0
     try:
         last = last_post_fn()
     except Exception as exc:  # noqa: BLE001 - never block posting because the check failed
-        return True, f"could not read the last post ({type(exc).__name__}); running anyway"
-    if last is not None:
-        if last.strftime("%Y%m%d%H") == now.strftime("%Y%m%d%H"):
-            return False, f"already posted this hour (at {last:%H:%M} UTC); skipping"
-        gap = (now - last).total_seconds() / 60
-        if gap < min_gap:
-            return False, f"last post only {gap:.0f} min ago (< {min_gap}); skipping"
+        return True, f"could not read the last post ({type(exc).__name__}); running anyway", 0.0
+    if last is not None and last.strftime("%Y%m%d%H") == now.strftime("%Y%m%d%H"):
+        return False, f"already posted this hour (at {last:%H:%M} UTC); skipping", 0.0
+    note = ""
     try:
         if ran_fn(now):
-            return False, "this hour's run and its retries already happened; waiting for the next hour"
+            return False, "this hour's run and its retries already happened; waiting for the next hour", 0.0
     except Exception as exc:  # noqa: BLE001
-        return True, f"could not check this hour's earlier runs ({type(exc).__name__}); running anyway"
-    when = f"{last:%H:%M} UTC" if last else "never"
-    return True, f"no post yet this hour (last post: {when}); running"
+        note = f" (could not check this hour's earlier runs: {type(exc).__name__})"
+    if last is None:
+        return True, f"no earlier post; running{note}", 0.0
+    gap = (now - last).total_seconds() / 60
+    wait = max(0.0, min_gap - gap)
+    when = f"last post at {last:%H:%M} UTC"
+    if wait:
+        return True, f"no post yet this hour ({when}); waiting {wait:.0f} min to keep a {min_gap}-min gap{note}", wait
+    return True, f"no post yet this hour ({when}); running{note}", 0.0
 
 
 def main() -> int:
@@ -105,8 +108,12 @@ def main() -> int:
         min_gap = int(os.environ.get("MIN_GAP_MINUTES") or 30)
     except ValueError:
         min_gap = 30
-    run, why = decide(os.environ.get("GITHUB_EVENT_NAME", ""), datetime.now(timezone.utc), min_gap=min_gap)
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    hourly = event == "schedule" or os.environ.get("HOURLY", "").strip().lower() == "true"
+    run, why, wait = decide(hourly, datetime.now(timezone.utc), min_gap=min_gap)
     print(f"Hourly check: {why}")
+    if run and wait > 0:
+        time.sleep(wait * 60)
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as fh:
