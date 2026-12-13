@@ -84,6 +84,11 @@ MAX_POSTS_PER_RUN = int(os.getenv("MAX_POSTS_PER_RUN", "1").strip() or "1")
 # 'failed' forever after one bad request, requeue it as 'pending' with a cooldown
 # and only give up for good after this many attempts.
 MAX_ITEM_RETRIES = int(os.getenv("MAX_ITEM_RETRIES", "3").strip() or "3")
+# OpenAI attempts per article: the first draft plus expansions of a too-short draft.
+ARTICLE_ATTEMPTS = max(1, int(os.getenv("ARTICLE_ATTEMPTS", "3").strip() or "3"))
+# News items the bot may try in one run before giving up (each try costs OpenAI calls). Before this,
+# one failed item ended the run with nothing posted.
+MAX_ITEMS_PER_RUN = max(1, int(os.getenv("MAX_ITEMS_PER_RUN", "4").strip() or "4"))
 ITEM_RETRY_BACKOFF_MINUTES = int(os.getenv("ITEM_RETRY_BACKOFF_MINUTES", "45").strip() or "45")
 
 # How many top RSS items per site to import each run
@@ -1523,7 +1528,7 @@ Return JSON only with exactly these keys:
 - entity_tags
 """.strip()
 
-    def request_article(expand_retry: bool = False):
+    def request_article(expand_retry: bool = False, previous: dict | None = None, problem: str = ""):
         extra_instruction = ""
         if expand_retry:
             extra_instruction = f"""
@@ -1533,6 +1538,21 @@ complete paragraphs. Prefer 450–650 words when the source supports it. Expand 
 details from the supplied source excerpt, relevant context already present there, implications,
 uncertainty, and why the report matters. Do not invent facts. Return complete valid JSON only.
 """.strip()
+            # Give the model its own draft: regenerating from scratch tends to come out the same length
+            # again (runs in December 2026 failed twice with 258/293 and 262/281 words < 300).
+            draft_html = str((previous or {}).get("content_html_fa") or "").strip()
+            if draft_html:
+                draft_words = _article_word_count(draft_html)
+                extra_instruction += f"""
+
+Problem with the previous draft: {problem or "too short or incomplete"}.
+Here is that draft ({draft_words} words). Keep its facts and style, and extend it to at least
+{MIN_ARTICLE_WORDS + 60} words: add one or two complete paragraphs with more of the confirmed details
+from the source excerpt (what was shown or announced, platforms, dates, prices, who makes it) and
+relevant background from the excerpt. End with a complete sentence.
+<<<PREVIOUS_DRAFT_START>>>
+{draft_html[:6000]}
+<<<PREVIOUS_DRAFT_END>>>"""
 
         response = client.chat.completions.create(
             model=OPENAI_MODEL,
@@ -1547,9 +1567,12 @@ uncertainty, and why the report matters. Do not invent facts. Return complete va
         return _parse_json_strict((response.choices[0].message.content or "").strip())
 
     last_error = None
-    for attempt in range(1, 3):
+    previous: dict | None = None
+    for attempt in range(1, ARTICLE_ATTEMPTS + 1):
+        data = {}
         try:
-            data = request_article(expand_retry=(attempt > 1))
+            data = request_article(expand_retry=(attempt > 1), previous=previous,
+                                   problem=str(last_error or ""))
 
             # Clean metadata after parsing. Article markup is intentionally kept intact here
             # and converted to native Gutenberg blocks later, immediately before posting.
@@ -1568,8 +1591,11 @@ uncertainty, and why the report matters. Do not invent facts. Return complete va
 
         except Exception as exc:
             last_error = exc
-            if attempt == 1:
-                print("WARN: OpenAI article failed validation; retrying once with stricter length/completeness rules. Error:", repr(exc))
+            if isinstance(data, dict) and data.get("content_html_fa"):
+                previous = data
+            if attempt < ARTICLE_ATTEMPTS:
+                print(f"WARN: OpenAI article failed validation (attempt {attempt}/{ARTICLE_ATTEMPTS}); "
+                      "asking the model to extend its draft. Error:", repr(exc))
                 continue
             raise
 
@@ -2484,7 +2510,11 @@ def run():
         total_added += added
 
     processed_posts = 0
-    for _ in range(max(1, MAX_POSTS_PER_RUN)):
+    items_tried = 0  # items that reached the OpenAI step (each costs API calls)
+    max_turns = 3 * max(1, len(rotation))
+    for _turn in range(max_turns):
+        if processed_posts >= max(1, MAX_POSTS_PER_RUN) or items_tried >= MAX_ITEMS_PER_RUN:
+            break
         source_name_for_turn, source_index = choose_next_source_with_pending(rotation)
         if source_name_for_turn is None:
             print("No pending items found for any source.")
@@ -2494,7 +2524,7 @@ def run():
         state_set("rr_index", str(next_index))
         print(f"\n=== TURN: source='{source_name_for_turn}' (next rr_index={next_index}) ===")
 
-        while True:
+        while items_tried < MAX_ITEMS_PER_RUN:
             row = get_next_pending_for_source(source_name_for_turn)
             if not row:
                 print(f"No more pending items for source '{source_name_for_turn}'.")
@@ -2521,7 +2551,36 @@ def run():
                 source_page = fetch_source_page_data(url) if (USE_SOURCE_PAGE_TEXT or SET_FEATURED_IMAGE) else {}
                 page_text = source_page.get("text", "") if USE_SOURCE_PAGE_TEXT else ""
                 print("page_text chars:", len(page_text))
+                post_slug = make_latin_slug(title_en) if SEO_USE_LATIN_SLUG else ""
 
+                # The image is checked BEFORE the article is written: an item without a usable image
+                # is skipped anyway, so it should not cost OpenAI calls or a turn.
+                img_bytes = ext = mime = None
+                used_image_kind = "none"
+                if SET_FEATURED_IMAGE:
+                    img_url = source_page.get("image_url") or fetch_source_image_url(url)
+                    if img_url and not is_valid_source_image_url(img_url):
+                        print("Rejected non-article source image URL:", img_url)
+                        img_url = None
+                    print("Source Image URL:", img_url)
+
+                    # Try only the publisher's own article image. Random stock-photo
+                    # fallbacks are deliberately disabled; a missing image is better
+                    # than a misleading one.
+                    if img_url:
+                        used_image_kind = "source"
+                        img_bytes, ext, mime = download_image_bytes(img_url)
+                        if not img_bytes:
+                            print("Source image unusable; will skip this item.")
+                    else:
+                        print("No source image found; will skip this item.")
+
+                    if not img_bytes:
+                        print("SKIP item: no usable source image; not publishing without an image.")
+                        mark_skipped(item_id, reason="no usable source image")
+                        continue
+
+                items_tried += 1
                 gen = openai_generate_fa_article(
                     title_en,
                     snippet_en,
@@ -2536,7 +2595,6 @@ def run():
                     page_text=page_text,
                 )
                 tag_ids = resolve_wp_tag_ids(gen.get("entity_tags", []))
-                post_slug = make_latin_slug(title_en) if SEO_USE_LATIN_SLUG else ""
                 localization = find_localization_page(gen.get("entity_tags", []))
                 related_links = wp_search_related_posts(
                     tag_ids,
@@ -2554,40 +2612,16 @@ def run():
                 image_width = 0
                 image_html = ""
                 image_credit_html = ""
-                used_image_kind = "none"
 
-                if SET_FEATURED_IMAGE:
-                    img_url = source_page.get("image_url") or fetch_source_image_url(url)
-                    if img_url and not is_valid_source_image_url(img_url):
-                        print("Rejected non-article source image URL:", img_url)
-                        img_url = None
-                    print("Source Image URL:", img_url)
-
-                    img_bytes = ext = mime = None
-
-                    # Try only the publisher's own article image. Random stock-photo
-                    # fallbacks are deliberately disabled; a missing image is better
-                    # than a misleading one.
-                    if img_url:
-                        used_image_kind = "source"
-                        img_bytes, ext, mime = download_image_bytes(img_url)
-                        if not img_bytes:
-                            print("Source image unusable; will skip this item.")
-                            img_url = None
-                    else:
-                        print("No source image found; will skip this item.")
-
-                    if img_url and img_bytes:
-                        filename = seo_image_filename = make_image_filename(post_slug, f"news-{item_id[:12]}", ext)
-                        media = wp_upload_media(img_bytes, filename, mime_type=mime, alt_text=gen["title_fa"])
-                        featured_media_id = int(media["id"])
-                        image_width = int(((media.get("media_details") or {}).get("width") or 0))
-                        wp_src = (media.get("source_url") or "").strip()
-                        if wp_src:
-                            image_html = f'<p><img src="{wp_src}" alt="{html_lib.escape(gen["title_fa"], quote=True)}"/></p>'
-                        print("Featured media id:", featured_media_id, "| kind:", used_image_kind)
-                    else:
-                        print("No usable source image found.")
+                if SET_FEATURED_IMAGE and img_bytes:
+                    filename = seo_image_filename = make_image_filename(post_slug, f"news-{item_id[:12]}", ext)
+                    media = wp_upload_media(img_bytes, filename, mime_type=mime, alt_text=gen["title_fa"])
+                    featured_media_id = int(media["id"])
+                    image_width = int(((media.get("media_details") or {}).get("width") or 0))
+                    wp_src = (media.get("source_url") or "").strip()
+                    if wp_src:
+                        image_html = f'<p><img src="{wp_src}" alt="{html_lib.escape(gen["title_fa"], quote=True)}"/></p>'
+                    print("Featured media id:", featured_media_id, "| kind:", used_image_kind)
 
                 if SET_FEATURED_IMAGE and featured_media_id is None:
                     reason = "no usable source image"
@@ -2632,21 +2666,23 @@ def run():
                 time.sleep(1.2)
                 break
 
+            # A failed item no longer ends the run: it is queued for a later retry (mark_failed) and the
+            # next source in the rotation is tried, up to MAX_ITEMS_PER_RUN items per run.
             except requests.RequestException as exc:
                 logger.warning("Network failure for %s: %r", url, exc)
                 mark_failed(item_id, reason=f"network: {exc!r}")
+                print(f"Trying another item ({items_tried}/{MAX_ITEMS_PER_RUN} tried).")
                 break
             except (ValueError, KeyError, json.JSONDecodeError) as exc:
                 logger.error("Data failure for %s: %r", url, exc)
                 mark_failed(item_id, reason=f"data: {exc!r}")
+                print(f"Trying another item ({items_tried}/{MAX_ITEMS_PER_RUN} tried).")
                 break
             except Exception as exc:
                 logger.exception("Unhandled failure for %s", url)
                 mark_failed(item_id, reason=f"unhandled: {exc!r}")
+                print(f"Trying another item ({items_tried}/{MAX_ITEMS_PER_RUN} tried).")
                 break
-
-        if processed_posts >= MAX_POSTS_PER_RUN:
-            break
 
     print(f"\nDone. Added from feeds: {total_added}, posted now: {processed_posts}")
 
