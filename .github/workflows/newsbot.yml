@@ -3,33 +3,40 @@ name: wp-news-bot
 on:
   workflow_dispatch:
   schedule:
-    # GitHub starts scheduled runs late or drops them when it is busy (December 2026: the
-    # "every 2 hours" cron ran only 1-3 times a day). Trigger every 15 minutes instead;
-    # post_interval_guard.py lets a run post only when the bot's last post is at least
-    # POST_INTERVAL_MINUTES (default 55) old, so the site gets about one post an hour.
-    # Skipped runs end after a few seconds.
+    # One post per hour. GitHub starts scheduled runs late or drops them when it is busy
+    # (December 2026: the "every 2 hours" cron ran only 1-3 times a day), so the workflow is
+    # triggered every 15 minutes and post_interval_guard.py lets only the first trigger of each
+    # hour run the bot, and only if nothing was posted yet that hour. That run retries up to
+    # BOT_RETRIES times (default 2) if it posts nothing; the hour's later triggers then skip in
+    # a few seconds and the next hour tries again.
     - cron: '7,22,37,52 * * * *'
 
 concurrency:
   group: wp-news-bot
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: read  # the hourly check reads this hour's earlier runs
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 3 attempts (up to ~10 min each) with 5-minute pauses between them.
+    timeout-minutes: 55
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Posting interval check
+      - name: Hourly check
         id: guard
         env:
           WP_BASE_URL: ${{ secrets.WP_BASE_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
-          POST_INTERVAL_MINUTES: ${{ vars.POST_INTERVAL_MINUTES }}
+          GITHUB_TOKEN: ${{ github.token }}
+          MIN_GAP_MINUTES: ${{ vars.MIN_GAP_MINUTES }}
         run: python3 post_interval_guard.py
 
       - name: Setup Python
@@ -131,5 +138,26 @@ jobs:
           DEDUP_MIN_TOKENS: "5"
 
           PYTHONUNBUFFERED: "1"
+
+          # If an attempt posts nothing, wait RETRY_DELAY_MINUTES (default 5) and try again,
+          # up to BOT_RETRIES more times (default 2). bot.py writes its post count to this file.
+          BOT_RESULT_FILE: bot_result.txt
+          BOT_RETRIES: ${{ vars.BOT_RETRIES }}
+          RETRY_DELAY_MINUTES: ${{ vars.RETRY_DELAY_MINUTES }}
         run: |
-          python -u bot.py
+          max_attempts=$(( ${BOT_RETRIES:-2} + 1 ))
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "=== Attempt $attempt/$max_attempts ==="
+            rm -f "$BOT_RESULT_FILE"
+            python -u bot.py || echo "bot.py stopped with an error."
+            if [ "$(cat "$BOT_RESULT_FILE" 2>/dev/null)" -ge 1 ] 2>/dev/null; then
+              echo "Posted on attempt $attempt/$max_attempts."
+              exit 0
+            fi
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              echo "Nothing posted; trying again in ${RETRY_DELAY_MINUTES:-5} minutes."
+              sleep $(( ${RETRY_DELAY_MINUTES:-5} * 60 ))
+            fi
+          done
+          echo "::error::Nothing posted after $max_attempts attempts; the next hour will try again."
+          exit 1

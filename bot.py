@@ -2491,6 +2491,7 @@ def run():
         logger.warning("WP connectivity check failed after retries, continuing anyway: %r", exc)
 
     if process_manual_links_if_any():
+        write_run_result(1)  # manual links handled: the workflow must not retry this run
         return
 
     sources = load_sources()
@@ -2651,18 +2652,21 @@ def run():
                     tag_ids=tag_ids,
                     slug=post_slug,
                 )
-                log_seo_summary(post_id, post_slug, gen.get("entity_tags", []), localization, related_links, seo_image_filename)
-
-                push_rankmath_meta_wp(
-                    post_id=post_id,
-                    meta_title=gen["meta_title_fa"],
-                    meta_desc=gen["meta_description_fa"],
-                    focus_kw=gen["focus_keyword_fa"],
-                )
-
+                # The post is live from here on: count it before the SEO steps, so a Rank Math
+                # hiccup can't mark it failed and make the workflow's retry publish a second post.
                 print("POSTED:", post_id)
                 mark_posted(item_id, post_id)
                 processed_posts += 1
+                try:
+                    log_seo_summary(post_id, post_slug, gen.get("entity_tags", []), localization, related_links, seo_image_filename)
+                    push_rankmath_meta_wp(
+                        post_id=post_id,
+                        meta_title=gen["meta_title_fa"],
+                        meta_desc=gen["meta_description_fa"],
+                        focus_kw=gen["focus_keyword_fa"],
+                    )
+                except Exception as exc:  # noqa: BLE001 - the post is already live; never fail it here
+                    logger.warning("Post %s is live, but its Rank Math meta update failed: %r", post_id, exc)
                 time.sleep(1.2)
                 break
 
@@ -2685,6 +2689,15 @@ def run():
                 break
 
     print(f"\nDone. Added from feeds: {total_added}, posted now: {processed_posts}")
+    write_run_result(processed_posts)
+
+
+def write_run_result(posted: int):
+    """Tell the workflow how many posts this run made (it retries a run that posted nothing)."""
+    path = os.getenv("BOT_RESULT_FILE", "").strip()
+    if path:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(str(int(posted)))
 
 
 if __name__ == "__main__":
