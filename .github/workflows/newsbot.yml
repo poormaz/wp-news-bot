@@ -1,21 +1,22 @@
 name: wp-news-bot
 
-# One post per hour. GitHub's own schedule is unreliable for this repository (December 2026:
-# 1-3 runs a day), so every run ends by waiting for the next hour and starting the next run
-# itself (job "next-hour", schedule_next_run.py). post_interval_guard.py lets an hourly run
-# post only if nothing was posted yet that hour; the run retries up to BOT_RETRIES times
+# One post every 2 hours (repository variable POST_EVERY_HOURS, 1 to 5), at about :03 past
+# each even UTC hour. GitHub's own schedule is unreliable for this repository (December 2026:
+# 1-3 runs a day), so every run ends by waiting for the next slot and starting the next run
+# itself (job "next-run", schedule_next_run.py). post_interval_guard.py lets a scheduled run
+# post only if nothing was posted yet in its slot; the run retries up to BOT_RETRIES times
 # (default 2) if it posts nothing.
-# "Run workflow" by hand posts right away and then joins the hourly chain.
+# "Run workflow" by hand posts right away and then joins the chain.
 # To stop the bot: Actions > wp-news-bot > "..." > Disable workflow.
 on:
   workflow_dispatch:
     inputs:
       hourly:
-        description: "Hourly rule: skip if the bot already posted this hour (leave unticked to post now)"
+        description: "Schedule rule: skip if the bot already posted in this 2-hour slot (leave unticked to post now)"
         type: boolean
         default: false
   schedule:
-    # Backup only: restarts the hourly chain if it ever stops. Extra triggers skip in seconds.
+    # Backup only: restarts the chain if it ever stops. Extra triggers skip in seconds.
     - cron: '7,22,37,52 * * * *'
 
 concurrency:
@@ -24,7 +25,7 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write  # read this hour's earlier runs, and start the next hour's run
+  actions: write  # read this slot's earlier runs, and start the next slot's run
 
 jobs:
   run-bot:
@@ -36,7 +37,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Hourly check
+      - name: Schedule check
         id: guard
         env:
           WP_BASE_URL: ${{ secrets.WP_BASE_URL }}
@@ -44,6 +45,7 @@ jobs:
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
           GITHUB_TOKEN: ${{ github.token }}
           HOURLY: ${{ inputs.hourly }}
+          POST_EVERY_HOURS: ${{ vars.POST_EVERY_HOURS }}
           MIN_GAP_MINUTES: ${{ vars.MIN_GAP_MINUTES }}
         run: python3 post_interval_guard.py
 
@@ -167,21 +169,23 @@ jobs:
               sleep $(( ${RETRY_DELAY_MINUTES:-5} * 60 ))
             fi
           done
-          echo "::error::Nothing posted after $max_attempts attempts; the next hour will try again."
+          echo "::error::Nothing posted after $max_attempts attempts; the next slot will try again."
           exit 1
 
-  next-hour:
-    # Runs whether or not this hour posted; a cancelled run stops the chain until the backup cron.
+  next-run:
+    # Runs whether or not this slot posted; a cancelled run stops the chain until the backup cron.
     needs: run-bot
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    # Waits up to POST_EVERY_HOURS hours (max 5) for the next slot.
+    timeout-minutes: 320
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Wait for the next hour, then start its run
+      - name: Wait for the next slot, then start its run
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          POST_EVERY_HOURS: ${{ vars.POST_EVERY_HOURS }}
         run: python3 schedule_next_run.py
